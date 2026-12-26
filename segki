@@ -1,0 +1,35 @@
+class SegmentTree:
+    def __init__(self, size, op, e):
+        self.n = size
+        self.op = op
+        self.e = e
+        self.tree = [self.e] * (2 * self.n)
+    def build(self, arr):
+        assert len(arr) <= self.n
+        for i in range(len(arr)):
+            self.tree[self.n + i] = arr[i]
+        for i in range(self.n - 1, 0, -1):
+            self.tree[i] = self.op(self.tree[2 * i], self.tree[2 * i + 1])
+    def update(self, i, val):
+        i += self.n
+        self.tree[i] = val
+        while i > 1:
+            i //= 2
+            self.tree[i] = self.op(self.tree[2 * i], self.tree[2 * i + 1])
+    def query(self, l, r):
+        l += self.n
+        r += self.n
+        res_l = self.e
+        res_r = self.e
+        while l < r:
+            if l % 2 == 1:
+                res_l = self.op(res_l, self.tree[l])
+                l += 1
+            if r % 2 == 1:
+                r -= 1
+                res_r = self.op(self.tree[r], res_r)
+            l //= 2
+            r //= 2
+        return self.op(res_l, res_r)
+    def get(self, i):
+        return self.tree[self.n + i]
