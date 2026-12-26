@@ -1,3 +1,4 @@
+#https://github.com/ipha1/cplib/blob/main/arithmetic
 def factorize(n):
     d = {}
     i = 2
