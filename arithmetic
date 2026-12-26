@@ -1,0 +1,29 @@
+def factorize(n):
+    d = {}
+    i = 2
+    while i*i <= n:
+        while n % i == 0:
+            d[i] = d.get(i, 0) + 1
+            n //= i
+        i += 1 if i == 2 else 2
+    if n > 1:
+        d[n] = 1
+    return d
+
+def tau(n):
+    ans = 1
+    for p, e in factorize(n).items():
+        ans *= e+1
+    return ans
+
+def sigma(n):
+    ans = 1
+    for p, e in factorize(n).items():
+        ans *= (p**(e+1)-1)//(p-1)
+    return ans
+
+def phi(n):
+    ans = n
+    for p in factorize(n):
+        ans -= ans//p
+    return ans
