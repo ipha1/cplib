@@ -1,0 +1,107 @@
+from acl_cpp.convolution import convolution998244353 as conv
+import heapq
+p = 998244353
+def cut(f,n):
+    return f[:n]+[0]*max(0,n-len(f))
+def add(f,g,n):
+    return [(a+b)%p for a,b in zip(cut(f,n),cut(g,n))]
+def sub(f,g,n):
+    return [(a-b)%p for a,b in zip(cut(f,n),cut(g,n))]
+def mul(f,g,n):
+    if n==0 or not f or not g:
+        return [0]*n
+    return cut(conv(f[:n],g[:n]),n)
+def diff(f):
+    return [i*f[i]%p for i in range(1,len(f))]
+def integral(f):
+    iv=[0,1]+[0]*max(0,len(f)-1)
+    for i in range(2,len(f)+1):
+        iv[i]=-(p//i)*iv[p%i]%p
+    return [0]+[x*iv[i]%p for i,x in enumerate(f,1)]
+def inv(f,n):
+    if n==0:
+        return []
+    assert f[0]%p!=0
+    g=[pow(f[0],-1,p)]
+    while len(g)<n:
+        m=min(2*len(g),n)
+        h=[-x%p for x in mul(f,g,m)]
+        h[0]=(h[0]+2)%p
+        g=mul(g,h,m)
+    return g
+def log(f,n):
+    if n==0:
+        return []
+    assert f[0]==1
+    return integral(mul(diff(f[:n]),inv(f,n),n-1))
+def exp(f,n):
+    if n==0:
+        return []
+    assert not f or f[0]==0
+    g=[1]
+    while len(g)<n:
+        m=min(2*len(g),n)
+        h=sub(f,log(g,m),m)
+        h[0]=(h[0]+1)%p
+        g=mul(g,h,m)
+    return g
+def fps_pow(f,k,n):
+    assert k>=0
+    if n==0:
+        return []
+    if k==0:
+        return [1]+[0]*(n-1)
+    d=next((i for i,x in enumerate(f[:n]) if x!=0),n)
+    if d*k>=n:
+        return [0]*n
+    c=f[d]
+    ic=pow(c,-1,p)
+    m=n-d*k
+    h=[x*ic%p for x in f[d:d+m]]
+    g=exp([x*k%p for x in log(h,m)],m)
+    c=pow(c,k,p)
+    return [0]*(d*k)+[x*c%p for x in g]
+def poly_prod(f,n=None):
+    if not f:
+        return [1]
+    q=[(len(a),i,a) for i,a in enumerate(f)]
+    heapq.heapify(q)
+    i=len(q)
+    while len(q)>1:
+        _,_,a=heapq.heappop(q)
+        _,_,b=heapq.heappop(q)
+        c=conv(a,b)
+        if n is not None:
+            c=c[:n]
+        heapq.heappush(q,(len(c),i,c))
+        i+=1
+    a=q[0][2]
+    return a if n is None else a[:n]
+def linear_prod(a,n=None,B=16):
+    if n==0:
+        return []
+    if not a:
+        return [1]
+
+    q=[]
+    for l in range(0,len(a),B):
+        f=[1]
+        for u,v in a[l:l+B]:
+            g=[0]*(len(f)+1)
+            g[0]=u*f[0]%p
+            for i in range(1,len(f)):
+                g[i]=(u*f[i]+v*f[i-1])%p
+            g[-1]=v*f[-1]%p
+            f=g if n is None else g[:n]
+        q.append(f)
+
+    while len(q)>1:
+        r=[]
+        for i in range(0,len(q)-1,2):
+            f=conv(q[i],q[i+1])
+            r.append(f if n is None else f[:n])
+        if len(q)%2:
+            r.append(q[-1])
+        q=r
+
+    return q[0]
