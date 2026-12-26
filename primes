@@ -1,0 +1,20 @@
+def smallest_prime_factors(n):
+    spf = list(range(n + 1))
+    for p in range(2, isqrt(n) + 1):
+        if spf[p] == p:
+            for x in range(p * p, n + 1, p):
+                if spf[x] == x:
+                    spf[x] = p
+    return spf
+
+
+def factorize(n, spf):
+    factors = []
+    while n > 1:
+        p = spf[n]
+        cnt = 0
+        while n % p == 0:
+            n //= p
+            cnt += 1
+        factors.append((p, cnt))
+    return factors
