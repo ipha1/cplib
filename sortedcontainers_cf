@@ -1,0 +1,556 @@
+
+
+from bisect import bisect_left, bisect_right
+from collections.abc import MutableSet, MutableMapping, KeysView, ItemsView, ValuesView
+from heapq import merge
+from operator import index as _index
+
+
+class SortedList:
+    """Sorted multiset implemented with blocks and a Fenwick tree."""
+
+    def __init__(self, iterable=(), *, load=384):
+        load = _index(load)
+        if load < 4:
+            raise ValueError("load must be >= 4")
+        self._load = load
+        self._build(sorted(iterable))
+
+    def _build(self, a):
+        self._n = len(a)
+        b = self._load
+        self._blocks = [a[i:i+b] for i in range(0, len(a), b)]
+        self._max = [v[-1] for v in self._blocks]
+        self._bit = None
+
+    def _build_bit(self):
+        bit = [0] + [len(v) for v in self._blocks]
+        n = len(bit)
+        for i in range(1, n):
+            j = i + (i & -i)
+            if j < n:
+                bit[j] += bit[i]
+        self._bit = bit
+
+    def _bit_add(self, b, delta):
+        bit = self._bit
+        if bit is not None:
+            i = b + 1
+            while i < len(bit):
+                bit[i] += delta
+                i += i & -i
+
+    def _prefix(self, b):
+        # Number of elements in blocks with index < b.
+        if b == 0:
+            return 0
+        if b == len(self._blocks):
+            return self._n
+        if self._bit is None:
+            self._build_bit()
+        bit = self._bit
+        s = 0
+        while b:
+            s += bit[b]
+            b -= b & -b
+        return s
+
+    def _locate(self, k):
+        k = _index(k)
+        if k < 0:
+            k += self._n
+        if not 0 <= k < self._n:
+            raise IndexError("SortedList index out of range")
+        blocks = self._blocks
+        if k < len(blocks[0]):
+            return 0, k
+        if self._n - k <= len(blocks[-1]):
+            return len(blocks)-1, k-self._n+len(blocks[-1])
+        if self._bit is None:
+            self._build_bit()
+        bit = self._bit
+        b = 0
+        step = 1 << ((len(bit)-1).bit_length()-1)
+        while step:
+            j = b + step
+            if j < len(bit) and bit[j] <= k:
+                k -= bit[j]
+                b = j
+            step >>= 1
+        return b, k
+
+    def _split(self, b):
+        v = self._blocks[b]
+        if len(v) > 2*self._load:
+            right = v[self._load:]
+            del v[self._load:]
+            self._blocks.insert(b+1, right)
+            self._max[b] = v[-1]
+            self._max.insert(b+1, right[-1])
+            self._bit = None
+
+    def add(self, value):
+        blocks, maxima = self._blocks, self._max
+        if not blocks:
+            blocks.append([value])
+            maxima.append(value)
+            self._n = 1
+            self._bit = None
+            return
+        b = bisect_right(maxima, value)
+        if b == len(blocks):
+            b -= 1
+            blocks[b].append(value)
+        else:
+            v = blocks[b]
+            v.insert(bisect_right(v, value), value)
+        self._n += 1
+        maxima[b] = blocks[b][-1]
+        self._bit_add(b, 1)
+        self._split(b)
+
+    def _delete(self, b, i):
+        blocks, maxima = self._blocks, self._max
+        v = blocks[b]
+        value = v.pop(i)
+        self._n -= 1
+        if not v:
+            del blocks[b]
+            del maxima[b]
+            self._bit = None
+        elif len(v) < self._load//2 and len(blocks) > 1:
+            # Merge with an adjacent block and split again if needed.
+            if b == 0:
+                b = 1
+            left = blocks[b-1]
+            left.extend(blocks[b])
+            del blocks[b]
+            del maxima[b]
+            maxima[b-1] = left[-1]
+            self._bit = None
+            self._split(b-1)
+        else:
+            maxima[b] = v[-1]
+            self._bit_add(b, -1)
+        return value
+
+    def discard(self, value):
+        b = bisect_left(self._max, value)
+        if b == len(self._blocks):
+            return
+        v = self._blocks[b]
+        i = bisect_left(v, value)
+        if i < len(v) and v[i] == value:
+            self._delete(b, i)
+
+    def remove(self, value):
+        n = self._n
+        self.discard(value)
+        if self._n == n:
+            raise ValueError(f"{value!r} not in SortedList")
+
+    def pop(self, index=-1):
+        return self._delete(*self._locate(index))
+
+    def bisect_left(self, value):
+        b = bisect_left(self._max, value)
+        if b == len(self._blocks):
+            return self._n
+        return self._prefix(b) + bisect_left(self._blocks[b], value)
+
+    def bisect_right(self, value):
+        b = bisect_right(self._max, value)
+        if b == len(self._blocks):
+            return self._n
+        return self._prefix(b) + bisect_right(self._blocks[b], value)
+
+    bisect = bisect_right
+
+    def count(self, value):
+        return self.bisect_right(value) - self.bisect_left(value)
+
+    def index(self, value, start=0, stop=None):
+        n = self._n
+        if stop is None:
+            stop = n
+        start, stop, _ = slice(start, stop).indices(n)
+        i = max(start, self.bisect_left(value))
+        if i < stop and self[i] == value:
+            return i
+        raise ValueError(f"{value!r} not in SortedList")
+
+    def __contains__(self, value):
+        b = bisect_left(self._max, value)
+        if b == len(self._blocks):
+            return False
+        v = self._blocks[b]
+        i = bisect_left(v, value)
+        return i < len(v) and v[i] == value
+
+    def __len__(self):
+        return self._n
+
+    def __iter__(self):
+        for v in self._blocks:
+            yield from v
+
+    def __reversed__(self):
+        for v in reversed(self._blocks):
+            yield from reversed(v)
+
+    def islice(self, start=None, stop=None, reverse=False):
+        start, stop, _ = slice(start, stop).indices(self._n)
+        if start >= stop:
+            return iter(())
+        return self._iter_interval(start, stop, reverse)
+
+    def _iter_interval(self, start, stop, reverse):
+        blocks = self._blocks
+        b, i = self._locate(stop-1 if reverse else start)
+        remaining = stop-start
+        if reverse:
+            while remaining:
+                v = blocks[b]
+                take = min(i+1, remaining)
+                for j in range(i, i-take, -1):
+                    yield v[j]
+                remaining -= take
+                b -= 1
+                if remaining:
+                    i = len(blocks[b])-1
+        else:
+            while remaining:
+                v = blocks[b]
+                take = min(len(v)-i, remaining)
+                for j in range(i, i+take):
+                    yield v[j]
+                remaining -= take
+                b += 1
+                i = 0
+
+    def irange(self, minimum=None, maximum=None,
+               inclusive=(True, True), reverse=False):
+        lo = 0 if minimum is None else (
+            self.bisect_left(minimum) if inclusive[0] else self.bisect_right(minimum))
+        hi = self._n if maximum is None else (
+            self.bisect_right(maximum) if inclusive[1] else self.bisect_left(maximum))
+        return self.islice(lo, hi, reverse)
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            start, stop, step = k.indices(self._n)
+            if step == 1:
+                return list(self.islice(start, stop))
+            if step == -1:
+                return list(self.islice(stop+1, start+1, True))
+            return [self[i] for i in range(start, stop, step)]
+        b, i = self._locate(k)
+        return self._blocks[b][i]
+
+    def __delitem__(self, k):
+        if isinstance(k, slice):
+            a = list(self)
+            del a[k]
+            self._build(a)
+        else:
+            self._delete(*self._locate(k))
+
+    def update(self, iterable):
+        a = sorted(iterable)
+        if not a:
+            return
+        if not self._n:
+            self._build(a)
+        elif len(a)*4 >= self._n:
+            self._build(list(merge(self, a)))
+        else:
+            for x in a:
+                self.add(x)
+
+    def clear(self):
+        self._build([])
+
+    def copy(self):
+        obj = type(self)(load=self._load)
+        obj._n = self._n
+        obj._blocks = [v[:] for v in self._blocks]
+        obj._max = self._max[:]
+        obj._bit = None if self._bit is None else self._bit[:]
+        return obj
+
+    def __repr__(self):
+        return f"SortedList({list(self)!r})"
+
+
+class SortedSet(MutableSet):
+    """Hash set plus SortedList; membership is O(1) on average."""
+
+    def __init__(self, iterable=(), *, load=384):
+        self._set = set(iterable)
+        self._list = SortedList(self._set, load=load)
+
+    def __len__(self):
+        return len(self._set)
+
+    def __contains__(self, value):
+        return value in self._set
+
+    def __iter__(self):
+        return iter(self._list)
+
+    def __reversed__(self):
+        return reversed(self._list)
+
+    def __getitem__(self, k):
+        return self._list[k]
+
+    def __delitem__(self, k):
+        if isinstance(k, slice):
+            self._set.difference_update(self._list[k])
+            del self._list[k]
+        else:
+            self.pop(k)
+
+    def add(self, value):
+        if value not in self._set:
+            self._list.add(value)
+            self._set.add(value)
+
+    def discard(self, value):
+        if value in self._set:
+            self._list.remove(value)
+            self._set.remove(value)
+
+    def remove(self, value):
+        if value not in self._set:
+            raise KeyError(value)
+        self.discard(value)
+
+    def pop(self, index=-1):
+        value = self._list.pop(index)
+        self._set.remove(value)
+        return value
+
+    def bisect_left(self, value):
+        return self._list.bisect_left(value)
+
+    def bisect_right(self, value):
+        return self._list.bisect_right(value)
+
+    bisect = bisect_right
+
+    def index(self, value, start=0, stop=None):
+        return self._list.index(value, start, stop)
+
+    def count(self, value):
+        return int(value in self._set)
+
+    def islice(self, start=None, stop=None, reverse=False):
+        return self._list.islice(start, stop, reverse)
+
+    def irange(self, minimum=None, maximum=None,
+               inclusive=(True, True), reverse=False):
+        return self._list.irange(minimum, maximum, inclusive, reverse)
+
+    def update(self, *iterables):
+        a = set().union(*iterables) - self._set
+        self._list.update(a)
+        self._set.update(a)
+
+    def _replace(self, a):
+        self._list._build(sorted(a))
+        self._set = a
+
+    def difference_update(self, *iterables):
+        a = self._set.intersection(set().union(*iterables))
+        if len(a)*4 >= len(self) and a:
+            self._replace(self._set - a)
+        else:
+            for x in a:
+                self.discard(x)
+
+    def intersection_update(self, *iterables):
+        self._replace(self._set.intersection(*iterables))
+
+    def symmetric_difference_update(self, iterable):
+        self._replace(self._set.symmetric_difference(iterable))
+
+    def union(self, *iterables):
+        return type(self)(self._set.union(*iterables), load=self._list._load)
+
+    def difference(self, *iterables):
+        return type(self)(self._set.difference(*iterables), load=self._list._load)
+
+    def intersection(self, *iterables):
+        return type(self)(self._set.intersection(*iterables), load=self._list._load)
+
+    def symmetric_difference(self, iterable):
+        return type(self)(self._set.symmetric_difference(iterable), load=self._list._load)
+
+    def issubset(self, iterable):
+        return self._set.issubset(iterable)
+
+    def issuperset(self, iterable):
+        return self._set.issuperset(iterable)
+
+    def isdisjoint(self, iterable):
+        return self._set.isdisjoint(iterable)
+
+    def clear(self):
+        self._set.clear()
+        self._list.clear()
+
+    def copy(self):
+        obj = type(self)(load=self._list._load)
+        obj._set = self._set.copy()
+        obj._list = self._list.copy()
+        return obj
+
+    def __repr__(self):
+        return f"SortedSet({list(self)!r})"
+
+
+class _SortedKeysView(KeysView):
+    def __getitem__(self, k):
+        return self._mapping._keys[k]
+
+    def __reversed__(self):
+        return reversed(self._mapping)
+
+
+class _SortedItemsView(ItemsView):
+    def __getitem__(self, k):
+        m = self._mapping
+        keys = m._keys[k]
+        if isinstance(k, slice):
+            return [(x, m[x]) for x in keys]
+        return keys, m[keys]
+
+    def __reversed__(self):
+        m = self._mapping
+        return ((k, m[k]) for k in reversed(m))
+
+
+class _SortedValuesView(ValuesView):
+    def __getitem__(self, k):
+        m = self._mapping
+        keys = m._keys[k]
+        if isinstance(k, slice):
+            return [m[x] for x in keys]
+        return m[keys]
+
+    def __reversed__(self):
+        m = self._mapping
+        return (m[k] for k in reversed(m))
+
+
+class SortedDict(MutableMapping):
+    """Dictionary with keys maintained in ascending order."""
+
+    def __init__(self, *args, load=384, **kwargs):
+        self._dict = dict(*args, **kwargs)
+        self._keys = SortedList(self._dict, load=load)
+
+    def __len__(self):
+        return len(self._dict)
+
+    def __contains__(self, key):
+        return key in self._dict
+
+    def __iter__(self):
+        return iter(self._keys)
+
+    def __reversed__(self):
+        return reversed(self._keys)
+
+    def __getitem__(self, key):
+        return self._dict[key]
+
+    def __setitem__(self, key, value):
+        if key not in self._dict:
+            self._keys.add(key)
+        self._dict[key] = value
+
+    def __delitem__(self, key):
+        if key not in self._dict:
+            raise KeyError(key)
+        self._keys.remove(key)
+        del self._dict[key]
+
+    def get(self, key, default=None):
+        return self._dict.get(key, default)
+
+    def setdefault(self, key, default=None):
+        if key not in self._dict:
+            self[key] = default
+        return self._dict[key]
+
+    def pop(self, key, *default):
+        if len(default) > 1:
+            raise TypeError("pop expected at most 2 arguments")
+        if key in self._dict:
+            self._keys.remove(key)
+        return self._dict.pop(key, *default)
+
+    def popitem(self, index=-1):
+        # Like sortedcontainers, empty -> KeyError.
+        if not self._dict:
+            raise KeyError("popitem(): dictionary is empty")
+        key = self._keys.pop(index)
+        return key, self._dict.pop(key)
+
+    def peekitem(self, index=-1):
+        key = self._keys[index]
+        return key, self._dict[key]
+
+    def bisect_left(self, key):
+        return self._keys.bisect_left(key)
+
+    def bisect_right(self, key):
+        return self._keys.bisect_right(key)
+
+    bisect = bisect_right
+
+    def index(self, key, start=0, stop=None):
+        return self._keys.index(key, start, stop)
+
+    def islice(self, start=None, stop=None, reverse=False):
+        return self._keys.islice(start, stop, reverse)
+
+    def irange(self, minimum=None, maximum=None,
+               inclusive=(True, True), reverse=False):
+        return self._keys.irange(minimum, maximum, inclusive, reverse)
+
+    def keys(self):
+        return _SortedKeysView(self)
+
+    def items(self):
+        return _SortedItemsView(self)
+
+    def values(self):
+        return _SortedValuesView(self)
+
+    def update(self, *args, **kwargs):
+        a = dict(*args, **kwargs)
+        self._keys.update(k for k in a if k not in self._dict)
+        self._dict.update(a)
+
+    def clear(self):
+        self._dict.clear()
+        self._keys.clear()
+
+    def copy(self):
+        obj = type(self)(load=self._keys._load)
+        obj._dict = self._dict.copy()
+        obj._keys = self._keys.copy()
+        return obj
+
+    @classmethod
+    def fromkeys(cls, iterable, value=None):
+        return cls((k, value) for k in iterable)
+
+    def __repr__(self):
+        return f"SortedDict({dict(self.items())!r})"
+
+
+__all__ = ["SortedList", "SortedSet", "SortedDict"]
